@@ -1,0 +1,107 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Scraper</title><style>
+body{font:14px system-ui;margin:12px}input[type=text]{padding:6px}button,select{padding:6px 10px;margin:2px}
+iframe{width:100%;height:55vh;border:1px solid #aaa}table{border-collapse:collapse;margin-top:8px}
+td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}#msg{font-weight:600;margin:8px 0}</style></head><body>
+<input type="text" id="url" size="60" placeholder="https://books.toscrape.com/">
+<label><input type="checkbox" id="js"> JavaScript site</label> <button id="load">Load</button>
+<div id="msg">Paste a URL and press Load.</div>
+<div><button data-m="item">1. Pick one item</button><button id="wider">Make selection bigger</button>
+<button data-m="field">2. Add field</button><button data-m="next">3. Pick "Next" link (optional)</button>
+Pages <input type="number" id="pages" value="3" min="1" max="50" style="width:4em">
+<button id="run">Run</button></div>
+<div id="fields"></div><iframe id="view" sandbox="allow-same-origin"></iframe>
+<div id="export" hidden><button data-k="csv">CSV</button><button data-k="xlsx">Excel</button><button data-k="json">JSON</button></div>
+<div id="out"></div>
+<script>
+const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t;
+let mode, doc, itemEl, item='', next=null, fields=[], rows=[], loaded={};
+const classes=e=>[...e.classList].filter(c=>c!=='_pick').slice(0,2).map(c=>'.'+CSS.escape(c)).join('');
+const simple=e=>e.tagName.toLowerCase()+classes(e);
+function itemSelector(e){
+  let s=simple(e);
+  for(let p=e.parentElement;!e.classList.length&&p&&p.tagName!=='BODY';p=p.parentElement){
+    if(p.tagName!=='TBODY') s=simple(p)+' '+s;
+    if(p.classList.length||p.id) break;
+  }
+  return s;
+}
+function relative(el,root){
+  const parts=[];
+  for(let e=el;e!==root;e=e.parentElement){
+    let s=simple(e);
+    const same=[...e.parentElement.children].filter(c=>c.tagName===e.tagName);
+    if(!e.classList.length&&same.length>1) s+=`:nth-of-type(${same.indexOf(e)+1})`;
+    parts.unshift(s);
+  }
+  return parts.join(' ');
+}
+function mark(){
+  doc.querySelectorAll('._pick').forEach(e=>e.classList.remove('_pick'));
+  const found=item?doc.querySelectorAll(item):[];
+  found.forEach(e=>e.classList.add('_pick'));
+  say(`${found.length} items highlighted. Too few or only part of each item? Press "Make selection bigger".`);
+}
+function draw(){
+  $('fields').replaceChildren(...fields.map((f,i)=>{
+    const d=document.createElement('div'), n=document.createElement('input'), s=document.createElement('select'), x=document.createElement('button');
+    n.type='text'; n.value=f.name; n.oninput=()=>f.name=n.value;
+    [['','Text'],['href','Link URL'],['src','Image URL'],['title','Title attribute']].forEach(([v,t])=>s.add(new Option(t,v)));
+    s.value=f.attr; s.onchange=()=>f.attr=s.value;
+    x.textContent='Remove'; x.onclick=()=>{fields.splice(i,1);draw()};
+    d.append(n,s,' '+(f.selector||'(whole item)')+' ',x); return d;
+  }));
+}
+function click(ev){
+  ev.preventDefault();
+  let el=ev.target;
+  if(mode==='item'){itemEl=el;item=itemSelector(el);fields=[];draw();mark();}
+  else if(mode==='field'){
+    const root=item&&el.closest(item);
+    if(!root) return say('Click inside a highlighted item.');
+    el.classList.remove('_pick');
+    fields.push({name:'field'+(fields.length+1),selector:relative(el,root),attr:el.tagName==='IMG'?'src':''});
+    el===root&&el.classList.add('_pick'); draw(); say('Field added. Click more, or press Run.');
+  } else if(mode==='next'){
+    const a=el.closest('a'); if(!a) return say('That is not a link.');
+    const label=a.textContent.trim();
+    next=label?`a:-soup-contains(${JSON.stringify(label)})`:itemSelector(a);
+    say('Next link saved: '+next);
+  }
+}
+async function post(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!r.ok) throw new Error((await r.json()).detail);
+  return r;
+}
+$('load').onclick=async()=>{
+  say('Loading...');
+  try{
+    loaded={url:$('url').value.trim(),javascript:$('js').checked};
+    const {html}=await (await post('/load',loaded)).json();
+    item='';next=null;fields=[];mode=null;draw();
+    $('view').onload=()=>{doc=$('view').contentDocument;doc.addEventListener('click',click,true);
+      const s=doc.createElement('style');s.textContent='._pick{outline:2px solid red!important}';doc.documentElement.append(s);
+      say('Loaded. Press "1. Pick one item".')};
+    $('view').srcdoc=html;
+  }catch(e){say(e.message)}
+};
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;say('Now click in the page below.')});
+$('wider').onclick=()=>{if(itemEl&&itemEl.parentElement&&itemEl.parentElement.tagName!=='BODY'){itemEl=itemEl.parentElement;item=itemSelector(itemEl);fields=[];draw();mark()}};
+$('run').onclick=async()=>{
+  if(!item||!fields.length) return say('Pick an item and at least one field first.');
+  say('Scraping...');
+  try{
+    const body={start_url:loaded.url,javascript:loaded.javascript,item_selector:item,next_page:next,max_pages:+$('pages').value||1,
+      fields:Object.fromEntries(fields.map(f=>[f.name,{selector:f.selector,attr:f.attr||null}]))};
+    rows=(await (await post('/run',body)).json()).rows;
+    const t=document.createElement('table');
+    if(rows.length){const h=t.insertRow();Object.keys(rows[0]).forEach(k=>h.insertCell().textContent=k);
+      rows.slice(0,50).forEach(r=>{const tr=t.insertRow();Object.values(r).forEach(v=>tr.insertCell().textContent=v)})}
+    $('out').replaceChildren(t);$('export').hidden=!rows.length;say(rows.length+' rows scraped.');
+  }catch(e){say(e.message)}
+};
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=async()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(await (await post('/export/'+b.dataset.k,rows)).blob());
+  a.download='data.'+b.dataset.k;a.click();
+});
+</script></body></html>
