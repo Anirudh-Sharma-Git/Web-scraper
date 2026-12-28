@@ -117,6 +117,7 @@ def scrape(cfg):
                 detail = cfg.get("detail")
                 if detail:  # follow each item's link and grab more fields
                     link = extract(item, {"selector": detail["link"], "attr": "href"}, url)
+                    print(f"  opening {link}")
                     page = fetcher.get(link) if link else None
                     for k, r in detail["fields"].items():
                         row[k] = extract(page, r, link) if page else ""

@@ -45,6 +45,7 @@ class Job(BaseModel):
     item_selector: str
     fields: dict
     next_page: str | None = None
+    detail: dict | None = None
     javascript: bool = False
     max_pages: int = 3
 
